@@ -1,0 +1,363 @@
+Résumé du produit
+
+Nom suggéré : “BioTwin — My Digital Twin”
+Un jumeau numérique semi-3D (low-poly) en vue corps entier qui scanne et réagit en temps réel selon ton BPM, stress et sommeil. HUD futuriste autour du corps, balayages hologrammes, pulsations, animations de “scan” et alertes visuelles.
+
+Stack & bibliothèques clés
+
+Frontend: Angular 17+
+
+Three.js (3D model rendering)
+
+@react-spring/three not applicable (React), so use Three.js animation loops + GSAP for smooth transitions
+
+GSAP (GreenSock) pour animations HUD et transitions
+
+RxJS pour flux temps réel
+
+ngx-socket-io ou service WebSocket natif pour SSE/Ws
+
+TailwindCSS ou Angular Material (minimal) pour layout
+
+GLTFLoader (Three.js) pour charger modèle .glb
+
+Backend: Spring Boot 3+
+
+WebSocket via Spring WebSocket (STOMP optional)
+
+Endpoints REST pour état / login / simulation
+
+Token store (if OAuth with Garmin later)
+
+Deployment: Frontend → Vercel/Netlify, Backend → Railway/Render/Heroku (ou Docker on any cloud)
+
+Data flow (simplifié)
+
+Device/API (Garmin or simulation) → Backend (Spring Boot)
+
+Backend normalise les metrics {bpm, stressScore, sleepQuality, timestamp}
+
+Backend émet via WebSocket (topic /topic/live)
+
+Angular reçoit flux, met à jour Three.js avatar / HUD et stocke bref historique pour affichage 24h.
+
+Architecture & composants Angular
+src/app/
+├─ core/
+│  ├─ services/
+│  │  ├─ ws.service.ts         // WebSocket client
+│  │  ├─ data.service.ts       // REST calls + simulation toggles
+├─ features/
+│  ├─ avatar/
+│  │  ├─ avatar.component.ts   // Three.js scene + model
+│  │  ├─ avatar-hud.component.ts // HUD (SVG overlays)
+│  ├─ dashboard/
+│  │  ├─ mini-charts.component.ts // small charts + history
+│  ├─ controls/
+│  │  ├─ settings.component.ts // simulation toggle, connect Garmin
+├─ app.component.ts
+
+Composants visuels
+
+AvatarComponent: create Three.js scene, load low-poly GLB; animations:
+
+Pulsing chest (scale/vertex shader) synced to BPM.
+
+Skin/outline glow intensity mapped to stressScore.
+
+Posture animation (fatigue) mapped to sleepQuality (lower sleep → slouched).
+
+AvatarHudComponent: SVG/CSS HUD around avatar: circular rings, arcs, numeric readouts, small waveform for BPM.
+
+MiniCharts: sparkline de bpm + barres sommeil.
+
+Settings: simulate / connect Garmin / playback export.
+
+UI / Storyboard (wireframes)
+
+Main Screen (full-screen): left 70% 3D avatar, right 30% vertical HUD panels (BPM, stress, sleep + timeline). Top bar: project name + connect button.
+
+HUD details: semi-transparent glass panel, holographic lines, animated rings around avatar.
+
+Modal: “Connect device” (OAuth / simulation toggles).
+
+GIF idea for LinkedIn: 20s clip — 0–5s idle avatar, 5–12s BPM spike (heart pulse + glow + HUD ring pulses), 12–18s sleep fatigue mode (avatar slouches, color dims), 18–20s final branding frame + GitHub link.
+
+Backend: endpoints & WebSocket (snippet)
+
+Spring Boot — WebSocket config + simulated emitter
+
+build.gradle / pom.xml: ajouter spring-boot-starter-websocket, spring-boot-starter-web.
+
+// WebSocketConfig.java
+@Configuration
+@EnableWebSocket
+public class WebSocketConfig implements WebSocketConfigurer {
+    @Override
+    public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
+        registry.addHandler(new DataWebSocketHandler(), "/ws/live").setAllowedOrigins("*");
+    }
+}
+
+// DataWebSocketHandler.java
+public class DataWebSocketHandler extends TextWebSocketHandler {
+    private final Set<WebSocketSession> sessions = ConcurrentHashMap.newKeySet();
+
+    @Override
+    public void afterConnectionEstablished(WebSocketSession session) {
+        sessions.add(session);
+    }
+    @Override
+    public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
+        sessions.remove(session);
+    }
+
+    public void broadcast(String payload) {
+        sessions.forEach(s -> {
+            try { s.sendMessage(new TextMessage(payload)); } catch (IOException e) { }
+        });
+    }
+}
+
+// DataSimulator.java (component/service)
+@Component
+public class DataSimulator {
+    private final DataWebSocketHandler handler;
+    private final Random r = new Random();
+
+    public DataSimulator(DataWebSocketHandler handler) {
+        this.handler = handler;
+        start();
+    }
+
+    private void start() {
+        Executors.newSingleThreadScheduledExecutor().scheduleAtFixedRate(() -> {
+            int bpm = 55 + r.nextInt(90);
+            double stress = r.nextDouble() * 1.0; // 0..1
+            double sleep = 50 + r.nextInt(50); // 0..100
+            var map = Map.of("bpm", bpm, "stress", stress, "sleep", sleep, "ts", Instant.now().toString());
+            try {
+                handler.broadcast(new ObjectMapper().writeValueAsString(map));
+            } catch (JsonProcessingException e) {}
+        }, 0, 2, TimeUnit.SECONDS);
+    }
+}
+
+
+En production/remplacement : remplace DataSimulator par un service qui consomme Garmin (OAuth) et émet.
+
+Frontend snippets
+WebSocket service (Angular)
+// ws.service.ts
+import { Injectable } from '@angular/core';
+import { webSocket, WebSocketSubject } from 'rxjs/webSocket';
+import { Observable } from 'rxjs';
+
+@Injectable({providedIn: 'root'})
+export class WsService {
+  private subject: WebSocketSubject<any>;
+
+  connect(url = 'ws://localhost:8080/ws/live') {
+    this.subject = webSocket(url);
+  }
+  onMessage(): Observable<any> {
+    return this.subject.asObservable();
+  }
+  disconnect() {
+    this.subject.complete();
+  }
+}
+
+Avatar integration (concept)
+// avatar.component.ts (essentiel)
+import { Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader';
+import { WsService } from '../core/services/ws.service';
+import gsap from 'gsap';
+
+@Component({
+  selector: 'app-avatar',
+  template: '<div #canvasContainer class="canvas"></div>',
+  styles: ['.canvas { width:100%; height:100%; }']
+})
+export class AvatarComponent implements OnInit, OnDestroy {
+  @ViewChild('canvasContainer') container!: ElementRef;
+  private scene!: THREE.Scene;
+  private camera!: THREE.PerspectiveCamera;
+  private renderer!: THREE.WebGLRenderer;
+  private avatar!: THREE.Object3D;
+  private clock = new THREE.Clock();
+
+  constructor(private ws: WsService) {}
+
+  ngOnInit() {
+    this.initScene();
+    this.loadModel();
+    this.ws.connect();
+    this.ws.onMessage().subscribe(data => this.onData(data));
+    this.animate();
+  }
+
+  initScene() {
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(45, this.container.nativeElement.clientWidth / this.container.nativeElement.clientHeight, 0.1, 1000);
+    this.camera.position.set(0,1.6,3);
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    this.renderer.setSize(this.container.nativeElement.clientWidth, this.container.nativeElement.clientHeight);
+    this.container.nativeElement.appendChild(this.renderer.domElement);
+    const light = new THREE.DirectionalLight(0xffffff, 1);
+    light.position.set(5,10,7);
+    this.scene.add(light);
+  }
+
+  loadModel() {
+    const loader = new GLTFLoader();
+    loader.load('/assets/models/lowpoly_human.glb', (gltf) => {
+      this.avatar = gltf.scene;
+      this.avatar.scale.set(1.2,1.2,1.2);
+      this.scene.add(this.avatar);
+    });
+  }
+
+  onData(d: any) {
+    const bpm = d.bpm;
+    const stress = d.stress;
+    const sleep = d.sleep;
+    // Pulsing chest: scale avatar's chest bone / object
+    if (this.avatar) {
+      const pulse = 1 + (bpm - 60) / 200; // small scale factor
+      gsap.to(this.avatar.scale, { x: 1.0 * pulse, y: 1.0 * pulse, z: 1.0 * pulse, duration: 0.3 });
+      // Glow: map stress 0..1 to emissive intensity or material color
+      this.avatar.traverse((child: any) => {
+        if (child.isMesh) {
+          child.material.emissive = new THREE.Color().setHSL(0.0, 1.0, Math.min(0.6, stress));
+        }
+      });
+      // Sleep posture: rotate slightly if sleep < threshold
+      const tilt = (50 - sleep) / 200; // negative or positive
+      gsap.to(this.avatar.rotation, { x: tilt, duration: 0.8 });
+    }
+  }
+
+  animate() {
+    requestAnimationFrame(() => this.animate());
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  ngOnDestroy() { this.ws.disconnect(); }
+}
+
+
+Remarque : améliore en utilisant morph targets ou skeleton bones pour chest/pose animations si le modèle les expose.
+
+Design & visual effects (techniques concrètes)
+
+Hologram rings : use ShaderMaterial for additive glow rings or simple textured planes with THREE.AdditiveBlending.
+
+Scan sweep : an animated spotlight or a transparent cone moving top→bottom with alpha gradient.
+
+Pulsating outline : duplicate model scaled slightly with MeshBasicMaterial and shader-based fresnel effect.
+
+HUD : overlay HTML/SVG positioned with CSS; animate ring stroke-dashoffset with GSAP synced to BPM.
+
+Post-processing : use EffectComposer (bloom) to make brightness glow.
+
+Roadmap de dev — 7 jours (kickstart)
+
+Jour 1 — Setup & prototype
+
+Init repo mono (frontend + backend).
+
+Spring Boot skeleton + WebSocket simulator.
+
+Angular app skeleton + WsService.
+
+README initial.
+
+Jour 2 — Avatar basic
+
+Integrer Three.js, charger modèle .glb low-poly.
+
+Basic camera, lights, orbit lock, responsive canvas.
+
+Jour 3 — Live data plumbing
+
+WebSocket connecté, réception JSON, console logs.
+
+Implémenter DataSimulator côté backend.
+
+Jour 4 — Visual reactions
+
+Map BPM → chest pulse (scale), stress → emissive glow, sleep → posture.
+
+Implement GSAP transitions.
+
+Jour 5 — HUD & mini charts
+
+SVG HUD overlay (rings, numeric).
+
+Small sparkline / last 1 minute chart.
+
+Jour 6 — Polish visuals + animations
+
+Add scan sweep, bloom, hover interactions.
+
+Add settings modal + simulation toggles.
+
+Jour 7 — Deploy + LinkedIn assets
+
+Deploy backend & frontend.
+
+Record 20s GIF (obs/lightboard), write README, write LinkedIn post text, push to GitHub.
+
+README (extrait prêt à coller)
+# BioTwin — My Digital Twin
+
+Demo projet Angular + Spring Boot.
+Un avatar futuriste réagit en temps réel à tes données biométriques (BPM, Stress, Sleep).
+
+🚀 Features
+- 3D avatar (Three.js) + holographic HUD
+- Real-time via WebSocket (Spring Boot)
+- Simulation mode pour démo sans device
+- Ready for Garmin / Fitbit integration (OAuth2)
+
+## Run (local)
+1. Backend
+   ./mvnw spring-boot:run
+2. Frontend
+   cd frontend
+   npm install
+   ng serve
+
+Backend exposes ws://localhost:8080/ws/live (simulator actif par défaut).
+
+Pitch & texte LinkedIn (prêt)
+
+🎛️ New project — BioTwin: My Digital Twin
+J’ai construit un jumeau numérique futuriste qui réagit en temps réel à mes données biométriques (BPM, stress, sommeil).
+
+Tech: Angular + Three.js (3D), Spring Boot (WebSocket). Démo → GIF ci-dessous. Code & démo live 👉 [GitHub link]
+
+Si vous aimez la combinaison design × data × realtime, dites-moi — je poste le repo complet et le déploiement.
+
+Accompagne avec GIF 20s et lien GitHub.
+
+Assets & modèles
+
+Modèle GLB : cherche un low-poly humanoid .glb (libre de droits, ex. Sketchfab CC0 / poly). Nom : lowpoly_human.glb placé dans /assets/models/.
+
+Textures : map basique, plus un emissive map pour glow.
+
+Son léger (optionnel) : heartbeat sound (muted by default) pour la démo vidéo.
+
+Conseils pratiques pour le GIF / démo LinkedIn
+
+Enregistre avec 30–60 fps, 20–25s.
+
+Commence par 3s logo + titre, 12s démonstration (BPM spike + sleep), 5s close (GitHub + CTA).
+
+Ajoute sous-titres : “Realtime BPM → avatar heartbeat” etc.
+
+Poster en natif sur LinkedIn (GIF/MP4) + lien GitHub en description.
