@@ -1,0 +1,36 @@
+<div class="app-container">
+  <!-- Header -->
+  <header class="app-header">
+    <h1 class="app-title glow-text">
+      <span class="icon">⚡</span>
+      BioTwin — My Digital Twin
+    </h1>
+    <div class="header-info">
+      <span class="status-indicator" [class.active]="isConnected"></span>
+      <span>{{ isConnected ? 'Live Data' : 'Disconnected' }}</span>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="app-main">
+    <!-- Avatar Section (70%) -->
+    <section class="avatar-section">
+      <app-avatar></app-avatar>
+    </section>
+
+    <!-- HUD Section (30%) -->
+    <section class="hud-section">
+      <app-avatar-hud
+        [bpm]="currentData.bpm"
+        [stress]="currentData.stress"
+        [sleep]="currentData.sleep"
+        [timestamp]="currentData.timestamp">
+      </app-avatar-hud>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="app-footer">
+    <p>Real-time biometric visualization | Powered by Angular + Three.js + Spring Boot</p>
+  </footer>
+</div>
