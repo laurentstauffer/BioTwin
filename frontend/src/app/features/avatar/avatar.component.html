@@ -1,0 +1,12 @@
+<div #canvasContainer class="avatar-canvas"></div>
+<div class="connection-status" [class.connected]="isConnected">
+  {{ isConnected ? 'Connected' : 'Disconnected' }}
+</div>
+<div class="heart-rate-indicator" [attr.data-level]="getBpmLevel()">
+  <div class="heart-icon">❤️</div>
+  <div class="bpm-value">{{ currentBpm }} BPM</div>
+  <div class="pulse-wave"></div>
+</div>
+<div class="posture-indicator" [attr.data-sleep]="getPostureLevel()">
+  {{ getPostureText() }}
+</div>
