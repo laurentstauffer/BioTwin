@@ -21,6 +21,14 @@ export class AvatarComponent implements OnInit, OnDestroy {
   private avatar?: THREE.Object3D;
   private animationId?: number;
   private pulseRings: THREE.Mesh[] = [];
+  
+  // Avatar body parts references for animations
+  private leftLeg?: THREE.Mesh;
+  private rightLeg?: THREE.Mesh;
+  private body?: THREE.Mesh;
+  private leftArm?: THREE.Mesh;
+  private rightArm?: THREE.Mesh;
+  
   currentBpm = 60;
   currentStress = 0;
   currentSleep = 100;
@@ -82,9 +90,9 @@ export class AvatarComponent implements OnInit, OnDestroy {
       transparent: true,
       opacity: 0.8
     });
-    const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
-    body.position.y = 1;
-    group.add(body);
+    this.body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+    this.body.position.y = 1;
+    group.add(this.body);
     
     // Head
     const headGeometry = new THREE.SphereGeometry(0.25, 16, 16);
@@ -94,31 +102,31 @@ export class AvatarComponent implements OnInit, OnDestroy {
     
     // Arms
     const armGeometry = new THREE.CylinderGeometry(0.08, 0.08, 0.8, 8);
-    const leftArm = new THREE.Mesh(armGeometry, bodyMaterial);
-    leftArm.position.set(-0.45, 1, 0);
-    leftArm.rotation.z = Math.PI / 6;
-    group.add(leftArm);
+    this.leftArm = new THREE.Mesh(armGeometry, bodyMaterial);
+    this.leftArm.position.set(-0.45, 1, 0);
+    this.leftArm.rotation.z = Math.PI / 6;
+    group.add(this.leftArm);
     
-    const rightArm = new THREE.Mesh(armGeometry, bodyMaterial);
-    rightArm.position.set(0.45, 1, 0);
-    rightArm.rotation.z = -Math.PI / 6;
-    group.add(rightArm);
+    this.rightArm = new THREE.Mesh(armGeometry, bodyMaterial);
+    this.rightArm.position.set(0.45, 1, 0);
+    this.rightArm.rotation.z = -Math.PI / 6;
+    group.add(this.rightArm);
     
-    // Legs
+    // Legs - stored as references for animation
     const legGeometry = new THREE.CylinderGeometry(0.1, 0.08, 0.9, 8);
-    const leftLeg = new THREE.Mesh(legGeometry, bodyMaterial);
-    leftLeg.position.set(-0.15, 0.25, 0);
-    group.add(leftLeg);
+    this.leftLeg = new THREE.Mesh(legGeometry, bodyMaterial);
+    this.leftLeg.position.set(-0.15, 0.25, 0);
+    group.add(this.leftLeg);
     
-    const rightLeg = new THREE.Mesh(legGeometry, bodyMaterial);
-    rightLeg.position.set(0.15, 0.25, 0);
-    group.add(rightLeg);
+    this.rightLeg = new THREE.Mesh(legGeometry, bodyMaterial);
+    this.rightLeg.position.set(0.15, 0.25, 0);
+    group.add(this.rightLeg);
     
     // Wireframe outline
     const wireframeGeometry = new THREE.EdgesGeometry(bodyGeometry);
     const wireframeMaterial = new THREE.LineBasicMaterial({ color: 0x00ffff });
     const wireframe = new THREE.LineSegments(wireframeGeometry, wireframeMaterial);
-    body.add(wireframe);
+    this.body.add(wireframe);
     
     this.avatar = group;
     this.scene.add(group);
@@ -186,22 +194,8 @@ export class AvatarComponent implements OnInit, OnDestroy {
         }
       });
       
-      // Posture based on sleep - dramatic effect with position change
-      // Sleep 100 = upright (0°), Sleep 0 = lying down (90°)
-      const tilt = ((100 - this.currentSleep) / 100) * (Math.PI / 2);
-      const yPosition = (this.currentSleep / 100) * 0.5; // Descend vers le sol
-      
-      gsap.to(this.avatar.rotation, {
-        x: tilt,
-        duration: 0.8,
-        ease: 'power2.out'
-      });
-      
-      gsap.to(this.avatar.position, {
-        y: yPosition,
-        duration: 0.8,
-        ease: 'power2.out'
-      });
+      // Posture based on sleep level with sitting position
+      this.updatePosture();
     }
   }
 
@@ -235,11 +229,160 @@ export class AvatarComponent implements OnInit, OnDestroy {
   }
 
   getPostureText(): string {
-    if (this.currentSleep >= 80) return '🧍 Standing Upright';
-    if (this.currentSleep >= 60) return '🧍 Slightly Tired';
-    if (this.currentSleep >= 40) return '🤷 Slouching';
-    if (this.currentSleep >= 20) return '🙇 Very Tired';
+    if (this.currentSleep >= 70) return '🧍 Standing Upright';
+    if (this.currentSleep >= 40) return '🪑 Sitting - Tired';
+    if (this.currentSleep >= 20) return '🙇 Slouching - Very Tired';
     return '🛌 Lying Down - Critical Fatigue!';
+  }
+  
+  private updatePosture(): void {
+    if (!this.avatar || !this.leftLeg || !this.rightLeg || !this.body) return;
+    
+    // Define posture thresholds
+    // Sleep >= 70: Standing (normal)
+    // Sleep 40-69: Sitting (knees bent)
+    // Sleep 20-39: Slouching while sitting
+    // Sleep < 20: Lying down
+    
+    if (this.currentSleep >= 70) {
+      // STANDING POSITION
+      // Reset all rotations and positions
+      gsap.to(this.avatar.rotation, {
+        x: 0,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      gsap.to(this.avatar.position, {
+        y: 0,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      gsap.to(this.leftLeg.rotation, {
+        x: 0,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      gsap.to(this.rightLeg.rotation, {
+        x: 0,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      gsap.to(this.body.position, {
+        y: 1,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+    } else if (this.currentSleep >= 40) {
+      // SITTING POSITION - Bend knees
+      const sitIntensity = (70 - this.currentSleep) / 30; // 0 to 1
+      const kneeBend = sitIntensity * (Math.PI / 2.5); // Bend up to ~72 degrees
+      
+      // Lower the avatar
+      gsap.to(this.avatar.position, {
+        y: -0.3 * sitIntensity,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      // Bend the knees (rotate legs forward)
+      gsap.to(this.leftLeg.rotation, {
+        x: kneeBend,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      gsap.to(this.rightLeg.rotation, {
+        x: kneeBend,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      // Lower the body slightly
+      gsap.to(this.body.position, {
+        y: 1 - (0.2 * sitIntensity),
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      // Keep avatar upright (no tilt)
+      gsap.to(this.avatar.rotation, {
+        x: 0,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+    } else if (this.currentSleep >= 20) {
+      // SLOUCHING WHILE SITTING
+      const slouchIntensity = (40 - this.currentSleep) / 20; // 0 to 1
+      
+      // Lower more
+      gsap.to(this.avatar.position, {
+        y: -0.3 - (0.2 * slouchIntensity),
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      // Keep knees bent
+      gsap.to(this.leftLeg.rotation, {
+        x: Math.PI / 2.5,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      gsap.to(this.rightLeg.rotation, {
+        x: Math.PI / 2.5,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      // Slouch forward
+      gsap.to(this.avatar.rotation, {
+        x: slouchIntensity * (Math.PI / 8),
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      gsap.to(this.body.position, {
+        y: 0.8,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+    } else {
+      // LYING DOWN - Critical fatigue
+      const lyingIntensity = (20 - this.currentSleep) / 20; // 0 to 1
+      const tilt = lyingIntensity * (Math.PI / 2); // Up to 90 degrees
+      
+      gsap.to(this.avatar.rotation, {
+        x: tilt,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      gsap.to(this.avatar.position, {
+        y: -0.5 - (0.3 * lyingIntensity),
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      // Straighten legs when lying down
+      gsap.to(this.leftLeg.rotation, {
+        x: 0,
+        duration: 1,
+        ease: 'power2.out'
+      });
+      
+      gsap.to(this.rightLeg.rotation, {
+        x: 0,
+        duration: 1,
+        ease: 'power2.out'
+      });
+    }
   }
 
   getBpmLevel(): string {
